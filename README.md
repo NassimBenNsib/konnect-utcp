@@ -83,10 +83,10 @@ The same config is in [`examples/python/utcp_config.json`](examples/python/utcp_
 ### TypeScript
 
 ```sh
-npm install @utcp/sdk @utcp/http @utcp/file @utcp/dotenv-loader
+npm install @utcp/sdk @utcp/http @utcp/file
 ```
 
-See [`examples/typescript/create-payment.mjs`](examples/typescript/create-payment.mjs). The config is the same as in Python, and `UtcpClient.create(process.cwd(), config)` takes the folder that relative paths start from.
+See [`examples/typescript/create-payment.mjs`](examples/typescript/create-payment.mjs). The manual config is the same as in Python, and `UtcpClient.create(process.cwd(), config)` takes the folder that relative paths start from. The example reads `.env` with Node's own `process.loadEnvFile` (Node 22 or later), and the client then takes the key from `process.env`. That way the key it hides from the console is exactly the key it sends.
 
 ### Two settings that are easy to miss
 
@@ -129,7 +129,7 @@ The TypeScript example does the same wallet check before `callTool`. When the ag
 
 UTCP adds the key to each request from the variable, so it never appears in the tool inputs. It can still leak through errors:
 
-- **TypeScript:** `@utcp/http` logs every failed call with `console.error`, and what it prints includes the request headers, **`x-api-key` among them**. Call `hideUtcpSecrets([apiKey])` from [`examples/typescript/hide-secrets.mjs`](examples/typescript/hide-secrets.mjs) before you create the client, or keep that process's console output out of your logs.
+- **TypeScript:** `@utcp/http` logs every failed call with `console.error`, and what it prints includes the request headers, **`x-api-key` among them**. Call `hideUtcpSecrets([apiKey])` from [`examples/typescript/hide-secrets.mjs`](examples/typescript/hide-secrets.mjs) before you create the client, with the exact value the client will send (read it from the same place), or keep that process's console output out of your logs. It throws if it gets no key, rather than hiding nothing.
 - **Python:** `str(error)` holds Konnect's answer and no key, but `repr(error)` holds the request headers, key included. Give the agent `str(error)` only, never `repr(error)` or the error object itself.
 - **Both:** the error you hand the agent should be its message only. That is Konnect's answer, for example `401 … Invalid Api Key`.
 

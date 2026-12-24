@@ -25,7 +25,7 @@ before(async () => {
       const body = req.method === 'POST'
         ? { payUrl: 'https://gateway.sandbox.konnect.network/pay?payment_ref=abc', paymentRef: 'abc' }
         : { payment: { id: 'abc', status: 'completed' } };
-      if (req.url.endsWith('/fail')) {
+      if (req.url.endsWith('/fail') || (body && req.method === 'POST' && raw.includes('fail-wallet'))) {
         res.writeHead(401, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ errors: [{ code: 'AUTHENTICATE_TOKEN_INVALID', message: 'Error: Invalid Api Key' }] }));
         return;
@@ -95,4 +95,32 @@ test('hideUtcpSecrets keeps the API key out of the logs of a failed call', async
   });
   assert.match(child.out, /401|HTTP/);
   assert.ok(!child.out.includes(secret), 'the API key was printed');
+});
+
+test('hideUtcpSecrets refuses to run without a secret to hide', async () => {
+  const { hideUtcpSecrets } = await import('../../examples/typescript/hide-secrets.mjs');
+  assert.throws(() => hideUtcpSecrets([undefined, '']), /secret/);
+});
+
+test('the TypeScript example never prints a quoted API key from .env', async () => {
+  const { cpSync, mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const secret = 'SECRET-KEY-QUOTED-42';
+  const dir = mkdtempSync(join(tmpdir(), 'konnect-utcp-'));
+  cpSync(join(ROOT, 'konnect.utcp.json'), join(dir, 'konnect.utcp.json'));
+  writeFileSync(join(dir, '.env'), `# test\nexport konnect_API_KEY="${secret}"\nkonnect_BASE_URL='${baseUrl}'\n`);
+  const example = join(ROOT, 'examples', 'typescript', 'create-payment.mjs');
+  const env = { ...process.env };
+  delete env.konnect_API_KEY;
+  delete env.konnect_BASE_URL;
+  const run = await new Promise((done) => {
+    const proc = spawn(process.execPath, [example, 'fail-wallet'], { cwd: dir, env });
+    let out = '';
+    proc.stdout.on('data', (d) => (out += d));
+    proc.stderr.on('data', (d) => (out += d));
+    proc.on('close', (code) => done({ code, out }));
+  });
+  assert.ok(requests.some((r) => r.key === secret), 'the example did not reach the fake Konnect with the key');
+  assert.ok(!run.out.includes(secret), `the API key was printed:\n${run.out}`);
 });

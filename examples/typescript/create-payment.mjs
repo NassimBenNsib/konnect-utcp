@@ -1,6 +1,6 @@
 // Create a Konnect sandbox payment through the UTCP manual, then read it back.
 //
-//   npm install @utcp/sdk @utcp/http @utcp/file @utcp/dotenv-loader
+//   npm install @utcp/sdk @utcp/http @utcp/file
 //   cp .env.example .env        # then fill in konnect_API_KEY
 //   node examples/typescript/create-payment.mjs <your-wallet-id>
 //
@@ -8,8 +8,7 @@
 import { UtcpClient } from '@utcp/sdk';
 import '@utcp/http';
 import '@utcp/file';
-import '@utcp/dotenv-loader';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 
 import { hideUtcpSecrets } from './hide-secrets.mjs';
 
@@ -19,14 +18,13 @@ if (!walletId) {
   process.exit(1);
 }
 
+// Read .env into process.env once. The client reads the key from process.env too, so the value
+// hidden below is exactly the one it sends.
+if (existsSync('.env')) process.loadEnvFile('.env');
 // Keep the API key out of the console, where @utcp/http would print it on a failed call.
-const env = !existsSync('.env') ? {} : Object.fromEntries(
-  readFileSync('.env', 'utf8').split(/\r?\n/).map((line) => line.match(/^\s*([\w.-]+)\s*=\s*(.*)$/)).filter(Boolean).map((m) => [m[1], m[2].trim()]),
-);
-hideUtcpSecrets([env.konnect_API_KEY, process.env.konnect_API_KEY]);
+hideUtcpSecrets([process.env.konnect_API_KEY]);
 
 const client = await UtcpClient.create(process.cwd(), {
-  load_variables_from: [{ variable_loader_type: 'dotenv', env_file_path: './.env' }],
   manual_call_templates: [{
     name: 'konnect',
     call_template_type: 'file',
