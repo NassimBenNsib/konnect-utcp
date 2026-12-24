@@ -1,5 +1,6 @@
 // Loads konnect.utcp.json with the TypeScript UTCP client and calls a fake Konnect API.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -24,6 +25,11 @@ before(async () => {
       const body = req.method === 'POST'
         ? { payUrl: 'https://gateway.sandbox.konnect.network/pay?payment_ref=abc', paymentRef: 'abc' }
         : { payment: { id: 'abc', status: 'completed' } };
+      if (req.url.endsWith('/fail')) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ errors: [{ code: 'AUTHENTICATE_TOKEN_INVALID', message: 'Error: Invalid Api Key' }] }));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(body));
     });
@@ -55,11 +61,38 @@ test('the TypeScript client creates and reads a payment', async () => {
     const read = await utcp.callTool('konnect.get_payment', { payment_id: 'abc' });
     assert.equal(read.payment.status, 'completed');
 
-    assert.deepEqual(requests, [
+    assert.deepEqual(requests.slice(0, 2), [
       { method: 'POST', url: '/api/v2/payments/init-payment', key: API_KEY, body: payment },
       { method: 'GET', url: '/api/v2/payments/abc', key: API_KEY, body: null },
     ]);
   } finally {
     await utcp.close?.();
   }
+});
+
+test('hideUtcpSecrets keeps the API key out of the logs of a failed call', async () => {
+  const secret = 'SECRET-KEY-0123456789';
+  const script = `
+    import { hideUtcpSecrets } from ${JSON.stringify(new URL('../../examples/typescript/hide-secrets.mjs', import.meta.url).href)};
+    import { UtcpClient } from '@utcp/sdk';
+    import '@utcp/http';
+    import '@utcp/file';
+    hideUtcpSecrets([${JSON.stringify(secret)}]);
+    const client = await UtcpClient.create(${JSON.stringify(ROOT)}, {
+      variables: { konnect_API_KEY: ${JSON.stringify(secret)}, konnect_BASE_URL: ${JSON.stringify(baseUrl)} },
+      manual_call_templates: [{ name: 'konnect', call_template_type: 'file', file_path: './konnect.utcp.json', allowed_communication_protocols: ['http'] }],
+    });
+    try { await client.callTool('konnect.get_payment', { payment_id: 'fail' }); }
+    catch (error) { console.error('caught:', error); }
+    await client.close();
+  `;
+  const child = await new Promise((done) => {
+    const proc = spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: ROOT });
+    let out = '';
+    proc.stdout.on('data', (d) => (out += d));
+    proc.stderr.on('data', (d) => (out += d));
+    proc.on('close', (code) => done({ code, out }));
+  });
+  assert.match(child.out, /401|HTTP/);
+  assert.ok(!child.out.includes(secret), 'the API key was printed');
 });

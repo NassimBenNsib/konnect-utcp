@@ -28,7 +28,11 @@ You need two values, which UTCP reads from your environment, a `.env` file or th
 | `konnect_API_KEY` | Your Konnect API key, from the Konnect dashboard ([sandbox](https://dashboard.sandbox.konnect.network) or [production](https://dashboard.konnect.network)). |
 | `konnect_BASE_URL` | `https://api.sandbox.konnect.network/api/v2` for tests, or `https://api.konnect.network/api/v2` for real payments. |
 
-Copy [`.env.example`](.env.example) to `.env` and fill in the key. If you register the manual under another name, change the prefix to match: for example, `pay_API_KEY` for a manual named `pay`.
+Copy [`.env.example`](.env.example) to `.env` and fill in the key.
+
+If you register the manual under another name, the prefix changes. UTCP turns every character that is not a letter, digit or `_` into `_`, doubles each `_`, then adds one `_`. So `pay` gives `pay_API_KEY`, and `konnect_prod` or `konnect-prod` gives `konnect__prod_API_KEY`.
+
+UTCP also substitutes `$NAME` and `${NAME}` inside config values, and the Python `.env` loader expands `${NAME}` in `.env` values. If your key contains a `$`, set it as an environment variable rather than in the config or `.env`.
 
 ### Python
 
@@ -37,23 +41,42 @@ pip install utcp utcp-http utcp-file
 ```
 
 ```python
+import asyncio
+
 from utcp.utcp_client import UtcpClient
 
-client = await UtcpClient.create(config={
-    "load_variables_from": [{"variable_loader_type": "dotenv", "env_file_path": ".env"}],
-    "manual_call_templates": [{
-        "name": "konnect",
-        "call_template_type": "file",
-        "file_path": "./konnect.utcp.json",
-        "allowed_communication_protocols": ["http"],
-    }],
-})
 
-created = await client.call_tool("konnect.create_payment", {
-    "payment": {"receiverWalletId": "YOUR_WALLET_ID", "token": "TND", "amount": 10500},
-})
-print(created["payUrl"])
+async def main():
+    client = await UtcpClient.create(config={
+        "load_variables_from": [{"variable_loader_type": "dotenv", "env_file_path": ".env"}],
+        "manual_call_templates": [{
+            "name": "konnect",
+            "call_template_type": "file",
+            "file_path": "./konnect.utcp.json",
+            "allowed_communication_protocols": ["http"],
+        }],
+    })
+    try:
+        created = await client.call_tool("konnect.create_payment", {
+            "payment": {"receiverWalletId": "YOUR_WALLET_ID", "token": "TND", "amount": 10500},
+        })
+        print(created["payUrl"])
+    finally:
+        await client.close()
+
+
+asyncio.run(main())
 ```
+
+Relative paths are read from the folder you run the program in. You can also load the manual straight from GitHub instead of a local file:
+
+```python
+{"name": "konnect", "call_template_type": "http", "http_method": "GET",
+ "url": "https://raw.githubusercontent.com/NassimBenNsib/konnect-utcp/main/konnect.utcp.json",
+ "allowed_communication_protocols": ["http"]}
+```
+
+Pin a commit instead of `main` in the URL if you don't want later changes to reach your agent unreviewed.
 
 The same config is in [`examples/python/utcp_config.json`](examples/python/utcp_config.json), and a full run is in [`examples/python/create_payment.py`](examples/python/create_payment.py).
 
@@ -63,7 +86,7 @@ The same config is in [`examples/python/utcp_config.json`](examples/python/utcp_
 npm install @utcp/sdk @utcp/http @utcp/file @utcp/dotenv-loader
 ```
 
-See [`examples/typescript/create-payment.mjs`](examples/typescript/create-payment.mjs). The config is the same as in Python.
+See [`examples/typescript/create-payment.mjs`](examples/typescript/create-payment.mjs). The config is the same as in Python, and `UtcpClient.create(process.cwd(), config)` takes the folder that relative paths start from.
 
 ### Two settings that are easy to miss
 
@@ -84,19 +107,35 @@ From Konnect's [environments page](https://docs.konnect.network/docs/en/overview
 
 ## Security: read this before giving it to an agent
 
-A UTCP manual tells the agent how to call the API, and then **the agent fills in the whole request**. Nothing in the manual can fix values the way a server can:
+A UTCP manual tells the agent how to call the API, and then **the agent fills in the whole request**. Nothing in the manual can fix values, and **neither UTCP client checks the arguments against the manual's schema**: whatever the agent sends goes to Konnect.
 
 - **The receiving wallet is chosen by the agent.** An agent that a customer message has manipulated could create a payment link that pays **someone else's wallet**, and send it to your customer.
 - **The webhook URL is chosen by the agent.** Konnect calls it and sends the payer back to it.
 - **`get_payment` is not limited to your wallet.** Konnect returns any payment by its reference. Check `receiverWallet` before you treat a payment as yours.
+- **Arguments outside `payment` become query parameters.** If an agent puts the payment fields at the top level, they end up in the URL, and from there in logs.
 
-Use this manual with agents and inputs you trust: your own scripts, internal tools, or a back office. When the agent reads text from customers or anyone else, use [konnect-mcp-server](https://github.com/NassimBenNsib/konnect-mcp-server) instead. It fixes the wallet and the webhook in its own settings, and it marks whether a payment went to your wallet.
+So check every call on your side before the client sends it. [`examples/python/konnect_guard.py`](examples/python/konnect_guard.py) does this. It validates the arguments against `konnect.utcp.json` and refuses any wallet or webhook that is not yours:
 
-Your API key stays out of the agent's hands: UTCP adds it to each request from the variable, and it never appears in the tool inputs.
+```python
+from konnect_guard import check_create_payment
+
+check_create_payment(args, wallet_id="YOUR_WALLET_ID", webhook="https://you.example/konnect/webhook")
+await client.call_tool("konnect.create_payment", args)
+```
+
+The TypeScript example does the same wallet check before `callTool`. When the agent reads text from customers or anyone else, prefer [konnect-mcp-server](https://github.com/NassimBenNsib/konnect-mcp-server): it fixes the wallet and the webhook in its own settings, and it marks whether a payment went to your wallet.
+
+### Keep the API key out of logs and out of the agent
+
+UTCP adds the key to each request from the variable, so it never appears in the tool inputs. It can still leak through errors:
+
+- **TypeScript:** `@utcp/http` logs every failed call with `console.error`, and what it prints includes the request headers, **`x-api-key` among them**. Call `hideUtcpSecrets([apiKey])` from [`examples/typescript/hide-secrets.mjs`](examples/typescript/hide-secrets.mjs) before you create the client, or keep that process's console output out of your logs.
+- **Python:** `str(error)` holds Konnect's answer and no key, but `repr(error)` holds the request headers, key included. Give the agent `str(error)` only, never `repr(error)` or the error object itself.
+- **Both:** the error you hand the agent should be its message only. That is Konnect's answer, for example `401 … Invalid Api Key`.
 
 ## What it does not do
 
-Only what Konnect's public API documents: create a payment and read it. There are no refunds, transfers or wallet operations. Konnect's deprecated `successUrl`, `failUrl` and `silentWebhook` fields are left out on purpose, and the schema rejects them.
+Only what Konnect's public API documents: create a payment and read it. There are no refunds, transfers or wallet operations. Konnect's deprecated `successUrl`, `failUrl` and `silentWebhook` fields are left out of the schema on purpose. The schema refuses them when you validate against it, as `konnect_guard.py` does.
 
 ## Development
 
@@ -104,8 +143,8 @@ The tests load the manual with the real UTCP clients and call a fake Konnect API
 
 ```sh
 python -m pip install -r requirements-dev.txt
-python -m pytest          # Python client
-npm install && npm test   # TypeScript client
+python -m pytest          # Python client and the guard
+npm ci && npm test        # TypeScript client
 ```
 
 ## License

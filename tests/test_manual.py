@@ -81,11 +81,23 @@ def test_create_payment_accepts_a_full_request():
     {'receiverWalletId': 'w', 'amount': 1000, 'acceptedPaymentMethods': ['cash']},
     {'receiverWalletId': 'w', 'amount': 1000, 'theme': 'blue'},
     {'receiverWalletId': 'w', 'amount': 1000, 'webhook': 'ftp://example.com'},
+    {'receiverWalletId': 'w', 'amount': 1000, 'webhook': 'http://example.com/hook'},  # https only
     {'receiverWalletId': 'w', 'amount': 1000, 'successUrl': 'https://x'},    # deprecated by Konnect
 ])
 def test_create_payment_rejects_bad_requests(payment):
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({'payment': payment}, tool('create_payment')['inputs'])
+
+
+def test_long_descriptions_are_allowed():
+    jsonschema.validate({'payment': {'receiverWalletId': 'w', 'amount': 1000, 'description': 'x' * 1000}},
+                        tool('create_payment')['inputs'])
+
+
+def test_tool_descriptions_warn_the_agent():
+    create = tool('create_payment')['description']
+    assert 'inside "payment"' in create
+    assert 'wallet' in create and 'webhook' in create
 
 
 def test_get_payment_only_takes_a_payment_id():
@@ -165,17 +177,27 @@ async def test_konnect_error_message_reaches_the_agent(client, konnect):
     assert 'NOT_FOUND' in str(error.value)
 
 
-async def test_wrong_api_key_is_reported(konnect):
+async def test_wrong_api_key_is_reported_without_the_key(konnect):
+    secret = 'SECRET-KEY-0123456789'
     utcp = await UtcpClient.create(config=client_config({
-        'konnect_API_KEY': 'wrong', 'konnect_BASE_URL': konnect.base_url,
+        'konnect_API_KEY': secret, 'konnect_BASE_URL': konnect.base_url,
     }))
     try:
         with pytest.raises(Exception) as error:
             await utcp.call_tool('konnect.get_payment', {'payment_id': PAYMENT_ID})
         assert '401' in str(error.value)
-        assert 'wrong' not in str(error.value)
+        # str() is safe to hand to an agent. repr() is not: it carries the request headers, which
+        # is why the README says to give the agent str(error) only.
+        assert secret not in str(error.value)
     finally:
         await utcp.close()
+
+
+async def test_dollar_signs_in_arguments_are_sent_as_typed(client, konnect):
+    konnect.answer('POST', '/api/v2/payments/init-payment', 200, {'payUrl': 'https://x', 'paymentRef': 'r'})
+    payment = {'receiverWalletId': 'w', 'amount': 1000, 'description': '${API_KEY} $konnect_API_KEY'}
+    await client.call_tool('konnect.create_payment', {'payment': payment})
+    assert konnect.requests[0]['body']['description'] == '${API_KEY} $konnect_API_KEY'
 
 
 async def test_missing_api_key_fails_before_any_request(konnect, monkeypatch):
