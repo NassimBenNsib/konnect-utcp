@@ -3,4 +3,4 @@ utcp-http>=1.1.15,<2
 utcp-file>=1.1,<2
 jsonschema>=4.26.0,<5
 pytest>=8,<10
-pytest-asyncio>=1,<2
+pytest-asyncio>=1.5.0,<2
