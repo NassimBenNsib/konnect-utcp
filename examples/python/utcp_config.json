@@ -1,0 +1,13 @@
+{
+  "load_variables_from": [
+    {"variable_loader_type": "dotenv", "env_file_path": ".env"}
+  ],
+  "manual_call_templates": [
+    {
+      "name": "konnect",
+      "call_template_type": "file",
+      "file_path": "./konnect.utcp.json",
+      "allowed_communication_protocols": ["http"]
+    }
+  ]
+}

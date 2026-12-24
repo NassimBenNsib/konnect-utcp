@@ -1,0 +1,15 @@
+{
+  "name": "konnect-utcp-tests",
+  "private": true,
+  "type": "module",
+  "description": "Checks that konnect.utcp.json works with the TypeScript UTCP client.",
+  "scripts": {
+    "test": "node --test tests/node/client.test.mjs"
+  },
+  "devDependencies": {
+    "@utcp/dotenv-loader": "^1.1.0",
+    "@utcp/file": "^1.1.0",
+    "@utcp/http": "^1.1.14",
+    "@utcp/sdk": "^1.2.0"
+  }
+}

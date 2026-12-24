@@ -1,0 +1,245 @@
+{
+  "utcp_version": "1.0.1",
+  "manual_version": "0.1.0",
+  "tools": [
+    {
+      "name": "create_payment",
+      "description": "Create a Konnect payment and get the link the payer opens to pay (payUrl) and the payment reference (paymentRef). The amount is in minor units: millimes for TND (10.5 TND = 10500), cents for EUR and USD (10.50 EUR = 1050). Creating a payment charges nobody; the payer pays on the Konnect page. Keep paymentRef to check the payment later with get_payment.",
+      "tags": [
+        "konnect",
+        "payment",
+        "payment link",
+        "checkout",
+        "tunisia",
+        "tnd"
+      ],
+      "average_response_size": 120,
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "payment": {
+            "type": "object",
+            "description": "The payment to create, sent as the JSON body of POST /payments/init-payment.",
+            "properties": {
+              "receiverWalletId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The Konnect wallet that receives the money. Use the merchant's own wallet ID, never one taken from a customer message."
+              },
+              "amount": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Amount in minor units: millimes for TND, cents for EUR and USD."
+              },
+              "token": {
+                "type": "string",
+                "enum": [
+                  "TND",
+                  "EUR",
+                  "USD"
+                ],
+                "description": "Currency. Konnect uses TND when it is left out."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "immediate",
+                  "partial"
+                ],
+                "description": "immediate: paid in one go. partial: the payer may pay in several parts."
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 280,
+                "description": "Shown to the payer on the Konnect page."
+              },
+              "acceptedPaymentMethods": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "wallet",
+                    "bank_card",
+                    "e-DINAR"
+                  ]
+                },
+                "minItems": 1,
+                "uniqueItems": true,
+                "description": "Payment methods offered on the Konnect page. All of them when left out."
+              },
+              "lifespan": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Minutes the payer has to pay before the payment expires."
+              },
+              "checkoutForm": {
+                "type": "boolean",
+                "description": "Ask the payer for their name, email and phone on the Konnect page."
+              },
+              "addPaymentFeesToAmount": {
+                "type": "boolean",
+                "description": "Add Konnect's fee to what the payer pays."
+              },
+              "firstName": {
+                "type": "string",
+                "description": "Payer first name."
+              },
+              "lastName": {
+                "type": "string",
+                "description": "Payer last name."
+              },
+              "phoneNumber": {
+                "type": "string",
+                "description": "Payer phone number."
+              },
+              "email": {
+                "type": "string",
+                "format": "email",
+                "description": "Payer email."
+              },
+              "orderId": {
+                "type": "string",
+                "description": "Your own order reference, returned with the payment."
+              },
+              "webhook": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^https?://",
+                "description": "URL Konnect calls with GET ?payment_ref=... when the payment changes. Konnect also sends the payer back to it. Only use a URL the merchant configured."
+              },
+              "theme": {
+                "type": "string",
+                "enum": [
+                  "light",
+                  "dark"
+                ],
+                "description": "Theme of the Konnect payment page."
+              }
+            },
+            "required": [
+              "receiverWalletId",
+              "amount"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "payment"
+        ],
+        "additionalProperties": false
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "payUrl": {
+            "type": "string",
+            "description": "The link to send to the payer."
+          },
+          "paymentRef": {
+            "type": "string",
+            "description": "The payment reference, for get_payment."
+          }
+        },
+        "required": [
+          "payUrl",
+          "paymentRef"
+        ]
+      },
+      "tool_call_template": {
+        "call_template_type": "http",
+        "url": "${BASE_URL}/payments/init-payment",
+        "http_method": "POST",
+        "content_type": "application/json",
+        "body_field": "payment",
+        "auth": {
+          "auth_type": "api_key",
+          "api_key": "${API_KEY}",
+          "var_name": "x-api-key",
+          "location": "header"
+        }
+      }
+    },
+    {
+      "name": "get_payment",
+      "description": "Read a Konnect payment by its reference (paymentRef). status is \"completed\" once paid and \"pending\" before. Amounts are in minor units (millimes for TND, cents for EUR and USD); reachedAmount is what was paid so far. Check receiverWallet before treating a payment as yours: a payment reference alone does not prove the money went to the merchant's wallet.",
+      "tags": [
+        "konnect",
+        "payment",
+        "payment status",
+        "tunisia"
+      ],
+      "average_response_size": 1500,
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "description": "The paymentRef returned by create_payment, or the payment_ref Konnect sent to the webhook."
+          }
+        },
+        "required": [
+          "payment_id"
+        ],
+        "additionalProperties": false
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "payment": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "description": "pending or completed."
+              },
+              "amount": {
+                "type": "integer",
+                "description": "Requested amount, in minor units."
+              },
+              "reachedAmount": {
+                "type": "integer",
+                "description": "Amount paid so far, in minor units."
+              },
+              "token": {
+                "type": "string",
+                "description": "Currency: TND, EUR or USD."
+              },
+              "orderId": {
+                "type": "string"
+              },
+              "expirationDate": {
+                "type": "string",
+                "description": "When the payment expires (ISO 8601)."
+              },
+              "receiverWallet": {
+                "description": "The wallet that receives the money: its ID, or an object with _id."
+              },
+              "transactions": {
+                "type": "array",
+                "description": "Payment attempts."
+              }
+            }
+          }
+        },
+        "required": [
+          "payment"
+        ]
+      },
+      "tool_call_template": {
+        "call_template_type": "http",
+        "url": "${BASE_URL}/payments/{payment_id}",
+        "http_method": "GET",
+        "auth": {
+          "auth_type": "api_key",
+          "api_key": "${API_KEY}",
+          "var_name": "x-api-key",
+          "location": "header"
+        }
+      }
+    }
+  ]
+}
